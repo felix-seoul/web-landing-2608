@@ -257,7 +257,8 @@ h2 {
 }
 .bigcount em { font-style: normal; font-size: 13px; letter-spacing: 0.3em; color: var(--sub);
   text-shadow: 0 1px 2px rgba(3, 6, 14, 0.9), 0 0 12px rgba(3, 6, 14, 0.8); }
-.badges { list-style: none; display: flex; gap: 8px; margin-top: 26px; justify-content: flex-end; flex-wrap: wrap; }
+.badges { list-style: none; display: flex; gap: 8px; margin-top: 26px; flex-wrap: wrap; }
+.copy.right .badges { justify-content: flex-end; }
 .badges li {
   font-size: 12px; color: var(--text); border: 1px solid var(--hairline);
   padding: 7px 13px; border-radius: 999px; background: rgba(12, 20, 34, 0.45); backdrop-filter: blur(8px);
@@ -414,6 +415,9 @@ h2 {
      패널은 테두리 있는 카드라 겹치면 잘려 보인다. */
   .wallet, .growth-panel, .earn-panel {
     position: static; order: -1;
+    /* 스크림이 이미 거의 불투명해 블러는 보이지 않는데, 움직이는 캔버스 위라
+       매 프레임 다시 계산된다 — 모바일에서는 끈다 */
+    -webkit-backdrop-filter: none; backdrop-filter: none;
     width: calc(100% - 24px); margin: 0 0 13px;
     padding: 15px 17px; border-radius: 17px;
     box-shadow: 0 16px 44px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06);
@@ -434,7 +438,7 @@ h2 {
   .copy.center, .copy.right { margin: 0 auto 0 0; text-align: left; }
   .copy.center .eyebrow, .copy.right .eyebrow { justify-content: flex-start; }
   .copy.low { margin-bottom: 0; }
-  .copy.right .stats, .badges, .bigcount { justify-content: flex-start; }
+  .copy.right .stats, .copy.right .badges, .bigcount { justify-content: flex-start; }
   .copy::before { display: none; }
 
   /* 타이포 — 최소 크기·행간·대비 상향 */
@@ -465,7 +469,7 @@ h2 {
   .bigcount span { font-size: clamp(40px, 11.5vw, 60px); }
   .bigcount em { font-size: 11px; letter-spacing: 0.22em; }
   .badges { margin-top: 18px; gap: 6px; }
-  .badges li { font-size: 11.5px; padding: 6px 11px; }
+  .badges li { font-size: 11.5px; padding: 6px 11px; -webkit-backdrop-filter: none; backdrop-filter: none; }
 
   .cta-glyph { width: 54px; margin-bottom: 14px; }
   .cta-actions { flex-direction: column; align-items: stretch; gap: 9px; margin-top: 22px; }
@@ -497,10 +501,22 @@ h2 {
   }
   .pin { height: 100svh; align-items: center; padding: 0 24px; }
   #ch0 .pin { align-items: center; padding-top: 0; }
+  #ch7 .pin { padding-top: 44px; }   /* 가장 긴 카피 — 로고 밑으로 내린다 */
   .copy, .copy.hero, .copy.center, .copy.right { max-width: 54%; margin: 0 auto 0 0; text-align: left; }
   .copy.low { margin-bottom: 0; }
   .copy::before { display: none; }
-  .copy.right .stats, .badges, .bigcount { justify-content: flex-start; }
+  .copy.right .stats, .copy.right .badges, .bigcount { justify-content: flex-start; }
+  .copy.right .eyebrow { justify-content: flex-start; }
+  .copy.right .chapno, .copy.center .chapno { left: -0.06em; right: auto; transform: none; }
+  .copy.center .eyebrow, .copy.cta .cta-actions { justify-content: flex-start; }
+  .cta-glyph { display: none; }   /* 세로가 모자라 상단 로고와 겹친다 */
+  .rail { display: none; }        /* 사전 등록 버튼·패널과 겹친다 */
+  /* 카피가 전부 왼쪽에 서므로 패널도 전부 오른쪽 — #ch5 만 왼쪽에 두면 글을 통째로 덮는다 */
+  .wallet, .growth-panel, .earn-panel, #ch5 .growth-panel {
+    left: auto; right: 48px; bottom: 16px; width: min(340px, 40vw); padding: 13px 16px;
+  }
+  .chart { height: 64px; }
+  .earn-bars { height: 40px; }
   .eyebrow { font-size: 10.5px; letter-spacing: 0.18em; margin-bottom: 8px; }
   h1 { font-size: 27px; line-height: 1.2; }
   h2 { font-size: 24px; line-height: 1.22; }
@@ -512,7 +528,6 @@ h2 {
   .bigcount span { font-size: 34px; }
   .badges { margin-top: 12px; }
   .badges li { font-size: 10.5px; padding: 5px 10px; }
-  .cta-glyph { width: 44px; margin-bottom: 10px; }
   .cta-actions { flex-direction: row; align-items: center; margin-top: 16px; }
   .btn { padding: 11px 22px; font-size: 14px; }
   .disclaimer { margin-top: 14px; font-size: 10.5px; line-height: 1.55; }
