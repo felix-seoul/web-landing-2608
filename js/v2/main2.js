@@ -165,13 +165,22 @@ const K_FOV = [[0, 38], [1, 45], [2, 43], [3, 42], [3.55, 44], [4, 43], [5, 42],
 // 이웃한 두 챕터는 반드시 다른 레인이어야 한다 — 교차 페이드 잔상이 겹쳐 읽히므로.
 // (01·02 만 예외이고, 그건 FADE[1] 을 앞당겨 끊어서 막았다)
 const LANE = [0, 1, 1, -1, 1, -1, 1, 0, 0];
-const SPLIT_F = 0.15;    // 화면 폭 대비 미는 양
-function laneAt(t) {
+const SPLIT_F = 0.15;    // 화면 폭 대비 미는 양의 최소값 — 카피가 더 넓으면 그만큼 더 민다
+const COPY_GAP = 0.02;   // 카피(패널 포함) 끝과 건물 사이 여백, 화면 폭 대비
+const FIT_MAX = 0.40;    // 빈 레인에 안 들어갈 때 카메라를 물리는 한도 (거리의 +40%)
+// 매끈한 max — e 는 이음매를 둥글리는 폭. smin(a,b) = −smax(−a,−b)
+const smax = (a, b, e) => (a + b + Math.sqrt((a - b) * (a - b) + e * e)) / 2;
+// 실제로 놓인 카피를 재서 채운다 (measureCopy).
+//   laneDir  : LANE 과 같되, 눕힌 폰처럼 카피가 전부 왼쪽에 서는 화면에서는 부호를 따라 바꾼다
+//   copyReach: 카피 쪽 화면 끝에서 카피 안쪽 끝까지의 폭(px, 여백 포함)
+const laneDir = LANE.slice(), copyReach = LANE.map(() => 0);
+function blendAt(arr, t) {
   const i = clamp(Math.floor(t), 0, 7);
   // 카피가 교차 페이드하는 구간(l 0.86→1.02)에 맞춰 레인을 바꾼다 —
   // 글이 반대편으로 건너가는 그 순간에 건물도 같이 건너가야 한 동작으로 읽힌다.
-  return lerp(LANE[i], LANE[i + 1], smoothstep(0.80, 1.0, sat(t - i)));
+  return lerp(arr[i], arr[i + 1], smoothstep(0.80, 1.0, sat(t - i)));
 }
+const laneAt = (t) => blendAt(laneDir, t);
 
 // ---------------------------------------------------------------- 딸깍(디텐트)
 // 스크롤 총량은 그대로 두고, 타임라인이 '읽는 지점'에서만 느려지게 만든다.
@@ -227,6 +236,35 @@ function measure() {
   const len = total / sections.length;
   secTop = sections.map((s, i) => i * len);
   secLen = sections.map(() => len);
+  measureCopy();
+}
+// 카피가 가로로 어디까지 오는지 잰다. 상자(.copy)는 max-width 까지 벌어져 있어 쓸 수 없고,
+// 실제 글줄·배지·패널의 사각형을 모은다. 매 프레임이 아니라 리사이즈·폰트 로드 때만 부른다.
+function measureCopy() {
+  if (innerWidth / innerHeight < 1.15) return;   // 세로 화면은 위아래 분할이라 쓰지 않는다
+  const range = document.createRange();
+  sections.forEach((sec, i) => {
+    if (!LANE[i]) return;
+    let x0 = Infinity, x1 = -Infinity;
+    const add = (r) => { if (r.width) { x0 = Math.min(x0, r.left); x1 = Math.max(x1, r.right); } };
+    const text = sec.querySelectorAll('h2 .ln > i, .body');
+    (text.length ? text : [sec.querySelector('.copy')]).forEach((el) => {
+      range.selectNodeContents(el);
+      [...range.getClientRects()].forEach(add);
+    });
+    sec.querySelectorAll('.stat, .badges li').forEach((el) => add(el.getBoundingClientRect()));
+    laneDir[i] = (x0 + x1) / 2 < innerWidth / 2 ? 1 : -1;
+    // 패널은 카피와 같은 쪽에 쌓였을 때만 센다 (세로가 짧은 화면에선 반대편에 떠 있다)
+    sec.querySelectorAll('.wallet, .growth-panel, .earn-panel').forEach((el) => {
+      const r = el.getBoundingClientRect();
+      if (((r.left + r.right) / 2 < innerWidth / 2 ? 1 : -1) === laneDir[i]) add(r);
+    });
+    copyReach[i] = (laneDir[i] > 0 ? x1 : innerWidth - x0) + innerWidth * COPY_GAP;
+  });
+  // 가운데 카피(서막·CTA)는 이웃 값을 그대로 잇는다 — 0 으로 두면 레인을 떠나는 짧은 구간에
+  // 이 폭까지 급히 줄어 카메라 거리가 튄다. 분할 자체는 lane 이 0 으로 가며 풀린다.
+  copyReach[0] = copyReach[1];
+  copyReach[7] = copyReach[8] = copyReach[6];
 }
 function chapterAt(y) {
   let i = 0;
@@ -239,13 +277,30 @@ function scrollToT() {
   return Math.min(i + warpLocal(sat((y - secTop[i]) / secLen[i]), i), 7.9999);
 }
 // rawT = 워핑까지만 거친 '실제 스크롤 위치'. T 는 여기에 러프와 넛지가 더해진 연출값이다.
-let targetT = 0, T = 0, rawT = 0;
+let targetT = 0, T = 0, rawT = 0, vT = 0;
 window.__seek = (t) => {
   t = clamp(t, 0, 7.999);
   const i = clamp(Math.floor(t), 0, 7);
   scrollTo(0, secTop[i] + unwarpLocal(t - i, i) * secLen[i]);
   targetT = T = rawT = t;   // 프레임을 기다리지 않아도 __info() 가 맞도록 같이 세운다
+  vT = 0;
 };
+
+// ── 러프: 2차 임계감쇠 스프링 ──────────────────────────────────
+// 1차 지수 러프(T += (target−T)·k)는 휠 한 칸마다 속도가 0 에서 순간적으로 튀었다가
+// 잦아든다 — 카메라가 '턱, 턱' 끊어 출발하는 느낌이 거기서 온다.
+// 임계감쇠 스프링은 속도까지 연속이라 출발이 미끄러지듯 붙고, 오버슈트는 없다.
+// 정상 상태 지연은 2/ω: ω 10 → 200ms(휠·마우스), 22 → 91ms(터치) 로 예전 시정수와 같다.
+// 손가락이 닿아 있는 동안 빠른 쪽을 쓰는 이유는 touching 쪽 주석 참고.
+// 닫힌 해를 적분하므로 dt 가 커도(탭 복귀 등) 발산하지 않는다.
+function springT(dt) {
+  const w = touching ? 22 : 10;
+  const d0 = T - targetT;
+  const e = Math.exp(-w * dt);
+  const c = vT + w * d0;
+  T = targetT + (d0 + c * dt) * e;
+  vT = (vT - w * c * dt) * e;
+}
 
 // ── 비트 스냅 ──────────────────────────────────────────────────
 // 손을 떼고 관성까지 잦아들었을 때, 디텐트 안쪽에 있으면 중심으로 살짝 앉힌다.
@@ -307,8 +362,11 @@ document.querySelectorAll('[data-c]').forEach((el) => (counters[el.dataset.c] = 
 // 서막 실사 사진 — assets/hero.jpg 가 있으면 사용, 없으면 바로 브릭 씬으로 시작
 const PHOTO_SRC = 'assets/hero.jpg';
 const heroPhoto = document.getElementById('heroPhoto');
+const heroPhotoClip = document.getElementById('heroPhotoClip');
+const heroPhotoInner = document.getElementById('heroPhotoInner');
 const heroPhotoImg = document.getElementById('heroPhotoImg');
-let hasPhoto = false, photoW = 0, photoH = 0;
+const heroScan = document.getElementById('heroScan');
+let hasPhoto = false, photoW = 0, photoH = 0, softCss = -1;
 // 사진 안에서 건물 본체가 차지하는 사각형(원본 픽셀 기준).
 // 좌: 본체 좌측면 / 우: 우측 캔틸레버 끝 / 상: 지붕 앞날 / 하: 건물이 땅에 닿는 선.
 // (좌측 별동과 주차장은 뺀다 — 3D 매싱의 실루엣과 같은 범위여야 한다)
@@ -319,6 +377,9 @@ if (heroPhoto) {
     hasPhoto = true;
     photoW = probe.naturalWidth || PHOTO_MASS.W;
     photoH = probe.naturalHeight || PHOTO_MASS.H;
+    // 원본 픽셀 크기의 상자 하나로 두고 transform 만 움직인다 (fitHeroPhoto 참고)
+    heroPhotoImg.style.width = `${photoW}px`;
+    heroPhotoImg.style.height = `${photoH}px`;
     heroPhotoImg.style.backgroundImage = `url("${PHOTO_SRC}")`;
     heroPhoto.classList.add('on');
   };
@@ -348,6 +409,19 @@ function projectMassFront() {
   heroRect.x0 = x0; heroRect.y0 = y0; heroRect.x1 = x1; heroRect.y1 = y1;
   return heroRect;
 }
+// 옆면까지 포함한 건물 상자의 좌우 끝(px). 비스듬히 보는 챕터(04·05)에서는 앞면만 재면
+// 옆면 폭이 통째로 빠져, 카피와 겹치거나 화면 밖으로 잘려도 모른다. 좌우 분할이 쓴다.
+const boxSpan = { x0: 0, x1: 0 };
+function projectMassBox() {
+  const m = building.mass;
+  let x0 = Infinity, x1 = -Infinity;
+  for (const x of [m.x0, m.x1]) for (const y of [m.y0, m.y1]) for (const z of [m.z0, m.z1]) {
+    const sx = (_pv.set(x, y, z).project(camera).x * 0.5 + 0.5) * innerWidth;
+    if (sx < x0) x0 = sx; if (sx > x1) x1 = sx;
+  }
+  boxSpan.x0 = x0; boxSpan.x1 = x1;
+  return boxSpan;
+}
 function fitHeroPhoto() {
   const r = projectMassFront();
   const pm = PHOTO_MASS;
@@ -357,8 +431,9 @@ function fitHeroPhoto() {
   // 가로는 건물 중심, 세로는 '땅에 닿는 선'에 앵커 (스윕이 아래에서 위로 올라오므로)
   const bx = (r.x0 + r.x1) / 2 - (pm.x0 + pm.x1) / 2 * (photoW / pm.W) * s;
   const by = r.y1 - pm.y1 * (photoH / pm.H) * s;
-  heroPhotoImg.style.backgroundSize = `${dw.toFixed(1)}px ${dh.toFixed(1)}px`;
-  heroPhotoImg.style.backgroundPosition = `${bx.toFixed(1)}px ${by.toFixed(1)}px`;
+  // background-size/position 이 아니라 transform — 전자는 매 프레임 사진 레이어를 다시 래스터한다.
+  // 상자가 원본 픽셀 크기(photoW×photoH)이므로 translate(bx,by)·scale(s) 가 같은 사각형이 된다.
+  heroPhotoImg.style.transform = `translate3d(${bx.toFixed(1)}px,${by.toFixed(1)}px,0) scale(${s.toFixed(5)})`;
 }
 // 헤드라인을 줄 단위로 감싸 마스크 안에서 차례로 올라오게 한다
 const headLines = copies.map((el) => {
@@ -585,7 +660,8 @@ function director(t, dt) {
   const az = crScalar(K_AZ, T);
   // 화각을 먼저 확정해야 '좌우 잘림 방지' 최소 거리를 계산할 수 있다
   const fv = crScalar(K_FOV, T);
-  if (Math.abs(camera.fov - fv) > 0.01) { camera.fov = fv; camera.updateProjectionMatrix(); }
+  // 문턱값을 두지 않는다 — 0.01° 씩 모아 바꾸면 그 계단이 천천히 움직일 때 떨림으로 보인다
+  if (camera.fov !== fv) { camera.fov = fv; camera.updateProjectionMatrix(); }
   // 세로 화면일수록 가로 화각이 좁아지므로 거리로 보정 (기준 16:10)
   const aspectScale = camera.aspect < REF_ASPECT ? Math.min(Math.sqrt(REF_ASPECT / camera.aspect), 1.74) : 1;
   let dist = crScalar(K_DIST, T) * aspectScale;
@@ -604,7 +680,7 @@ function director(t, dt) {
   // setViewOffset 은 '전체 화면 중 어느 창을 렌더할지'를 정한다.
   // x/y 를 키우면 창이 오른쪽·아래로 가므로, 화면 위의 내용물은 왼쪽·위로 밀린다.
   const setOff = (ox, oy) => {
-    if (Math.abs(ox) > 0.5 || Math.abs(oy) > 0.5) camera.setViewOffset(innerWidth, innerHeight, ox, oy, innerWidth, innerHeight);
+    if (ox || oy) camera.setViewOffset(innerWidth, innerHeight, ox, oy, innerWidth, innerHeight);
     else camera.clearViewOffset();
   };
 
@@ -618,12 +694,14 @@ function director(t, dt) {
     camera.clearViewOffset();
     let d = dist;
     place(d);
-    for (let i = 0; i < 5; i++) {
+    // 아래 두 역산은 끝까지 수렴시킨다. 오차 0.4% 에서 멈추면 멈추는 횟수가 프레임마다 달라져
+    // 건물 가장자리가 1~2px 씩 튄다 (행렬 계산 몇 번이라 비용은 없다시피 하다)
+    for (let i = 0; i < 14; i++) {
       const r = projectMassFront();
       // 세로·가로 중 더 빡빡한 쪽에 맞춘다
       const k = Math.max((r.y1 - r.y0) / innerHeight / (band[1] - band[0]),
                          (r.x1 - r.x0) / innerWidth / 0.90);
-      if (Math.abs(k - 1) < 0.004) break;
+      if (Math.abs(k - 1) < 1e-5) break;
       d += (d - building.mass.z1) * (k - 1);
       place(d);
     }
@@ -637,12 +715,35 @@ function director(t, dt) {
   setOff(0, offY);
   const pad = innerWidth * (portrait ? 0.05 : 0.004);
   place(dist);
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 14; i++) {
     const w = projectMassFront();
     const over = Math.max(pad - w.x0, w.x1 - (innerWidth - pad), 0) * 2 / innerWidth;
-    if (over < 0.004) break;
+    if (over < 1e-5) break;
     dist += (dist - building.mass.z1) * over;   // 폭 ∝ 1/(거리 − 앞면깊이)
     place(dist);
+  }
+  // ── 좌우 분할 ─────────────────────────────────────────────
+  // 건물을 카피 반대편 빈 레인에 앉힌다. 기본은 화면만 옆으로 미는 것이고(건물 크기 그대로),
+  // 카피가 넓으면 카피 끝까지 더 민다. 그래도 레인보다 건물이 넓을 때만 — 좁은 노트북 —
+  // 카메라를 물려 건물을 줄인다. 서막(lane 0)에는 걸리지 않으니 실사 사진 정합은 그대로다.
+  // 흔들림·커서 패럴랙스를 얹기 전에 풀어야 그 움직임이 여기서 상쇄되지 않는다.
+  // min/max 로 이으면 한도에 걸리는 순간, 부호로 가르면 레인을 건너는 한가운데서 속도가 꺾여
+  // 건물이 '툭' 튄다. 그래서 전부 매끈한 함수(smax)와 좌우 값의 혼합으로 잇는다.
+  let offX = 0;
+  const lane = portrait ? 0 : laneAt(T);
+  if (Math.abs(lane) > 1e-5) {
+    const W = innerWidth, edge = W * 0.03, soft = W * 0.02;
+    const reach = blendAt(copyReach, T);
+    let r = projectMassBox();
+    const over = smax((r.x1 - r.x0) / Math.max(W - edge - reach, W * 0.2) - 1, 0, 0.02);
+    dist += (dist - building.mass.z1) * -smax(-over, -FIT_MAX, 0.02) * lane * lane;
+    place(dist);
+    r = projectMassBox();
+    // 각 방향으로 밀 양: 카피를 벗어날 만큼, 단 화면 밖으로 나가지 않을 만큼만
+    const push = (need, room) => -smax(-smax(W * SPLIT_F, need, soft), -smax(room, 0, soft), soft);
+    const right = push(reach - r.x0, W - edge - r.x1);
+    const left = push(r.x1 - (W - reach), r.x0 - edge);
+    offX = lane * lerp(left, right, (lane + 1) / 2);
   }
   if (!REDUCED) {
     camera.position.x += Math.sin(t * 0.3) * 1.2;
@@ -658,20 +759,6 @@ function director(t, dt) {
     camera.updateMatrixWorld();
   }
 
-  // ── 좌우 분할 ─────────────────────────────────────────────
-  // 거리 역산이 다 끝난 뒤에 화면만 옆으로 민다. 거리를 건드리지 않으므로
-  // 건물이 작아지지 않고, 잘림 방지 루프와 서로 밀고 당기지도 않는다.
-  // 서막(lane 0)에는 걸리지 않으니 실사 사진 정합도 그대로다.
-  let offX = 0;
-  const lane = portrait ? 0 : laneAt(T);
-  if (Math.abs(lane) > 0.002) {
-    const r = projectMassFront();
-    const want = lane * innerWidth * SPLIT_F;
-    const edge = innerWidth * 0.03;
-    // 미는 쪽으로 건물이 화면 밖까지 나가지는 않을 만큼만 민다
-    const room = want > 0 ? (innerWidth - edge) - r.x1 : r.x0 - edge;
-    offX = Math.sign(want) * Math.min(Math.abs(want), Math.max(room, 0));
-  }
   setOff(-offX, offY);
 
   // 카메라가 확정된 뒤에 사진을 그 위에 겹친다 (한 프레임도 어긋나지 않게)
@@ -689,8 +776,16 @@ function director(t, dt) {
       : sweepE < 0.9 ? seg(bot, top, (sweepE - 0.14) / 0.76)
         : seg(top, -soft, (sweepE - 0.9) / 0.1);
     if (photoLive) {
-      heroPhoto.style.setProperty('--edge', `${(H - edgeY).toFixed(1)}px`);
-      heroPhoto.style.setProperty('--soft', `${soft.toFixed(1)}px`);
+      // 마스크 두께는 8px 단위로만 바꾼다 — 바꾸는 순간 마스크가 다시 그려지므로
+      const sq = Math.round(soft / 8) * 8;
+      if (sq !== softCss) { softCss = sq; heroPhoto.style.setProperty('--soft', `${sq}px`); }
+      // 경계 상자(화면 두 배 높이)의 아래 끝을 '경계선 + 마스크 두께' 에 둔다: 사진은 경계선 위에서
+      // 불투명하고 그 아래 sq 만큼에서 빠진다(밴드의 아랫자락 뒤). inner 는 그만큼 되돌려 화면에 고정.
+      // 밴드는 bottom:0 기준이라 '경계선 + soft·1.9' 로 내린다. 전부 transform 이다.
+      const ty = edgeY + sq - H;
+      heroPhotoClip.style.transform = `translate3d(0,${ty.toFixed(1)}px,0)`;
+      heroPhotoInner.style.transform = `translate3d(0,${(-ty).toFixed(1)}px,0)`;
+      heroScan.style.transform = `translate3d(0,${(edgeY - H + soft * 1.9).toFixed(1)}px,0)`;
     }
     // 브릭 위를 훑는 보라 밴드도 같은 줄에 둔다. 어긋나면 '빛이 지나가며
     // 재질이 바뀐다'가 아니라 '두 장면이 겹쳤다'로 보인다.
@@ -710,7 +805,7 @@ function director(t, dt) {
     // 한쪽에 고정해 두면 04 헤드라인 "66,900원부터" 위에 그대로 얹힌다.
     // 폭이 작은 건 좌우 분할이 이미 화면을 크게 밀어 주기 때문 —
     // 토큰은 카메라에서 300 밖에 안 떨어져 있어서 1 이 화면에서는 4px 쯤 된다.
-    const tokLane = lerp(-1, 1, smoothstep(3.86, 4.14, T));
+    const tokLane = lerp(laneDir[3], laneDir[4], smoothstep(3.86, 4.14, T));
     tmpD.copy(camera.position).addScaledVector(f, 300).addScaledVector(r, MOBILE ? 0 : tokLane * 44);
     tmpD.y += MOBILE ? 16 : 6;
     state.tokPos.copy(tmpD);
@@ -741,27 +836,29 @@ function director(t, dt) {
 
 // ---------------------------------------------------------------- 적응형 품질
 // 저사양 기기에서 프레임이 무너지면 단계적으로 무게를 덜어낸다.
-// 2 = 전부 / 1 = 그림자 해상도·픽셀비 축소 / 0 = 그림자 해제
-let tier = 2, slowSec = 0, bloomScale = 1;
+// 3 = 전부 / 2 = 픽셀비만 한 단계(레티나 노트북 1.5, 폰 1.25 — 화질 차이는 거의 없다)
+// / 1 = 그림자 해상도·픽셀비 축소 / 0 = 그림자 해제
+// 픽셀비는 렌더러와 컴포저 둘 다 바꿔야 한다. 3D 는 컴포저의 렌더 타깃에 그려지므로
+// 렌더러만 낮추면 화면은 흐려지는데 그리는 픽셀 수는 하나도 안 준다.
+let tier = 3, slowSec = 0, bloomScale = 1;
+const TIER_PR = [1, 1.15, MOBILE ? 1.25 : 1.5, Infinity];
 function applyTier() {
-  if (tier >= 2) {
-    renderer.setPixelRatio(BASE_PR);
-    renderer.shadowMap.enabled = true;
-    bloomScale = 1;
-  } else if (tier === 1) {
-    renderer.setPixelRatio(Math.min(BASE_PR, 1.15));
-    renderer.shadowMap.enabled = true;
+  const pr = Math.min(BASE_PR, TIER_PR[tier]);
+  renderer.setPixelRatio(pr);
+  post.composer.setPixelRatio(pr);
+  bloomScale = [0.7, 0.85, 1, 1][tier];
+  if (tier === 1) {
     if (key.shadow.map) { key.shadow.map.dispose(); key.shadow.map = null; }
     key.shadow.mapSize.set(1024, 1024);
-    bloomScale = 0.85;
-  } else {
-    renderer.setPixelRatio(1);
-    renderer.shadowMap.enabled = false;
-    bloomScale = 0.7;
   }
-  building.brickSys.materials.forEach((m) => (m.needsUpdate = true));
-  if (building.brickSys.depthMat) building.brickSys.depthMat.needsUpdate = true;
-  if (floor.shadowMat) floor.shadowMat.needsUpdate = true;
+  const shadows = tier > 0;
+  if (renderer.shadowMap.enabled !== shadows) {
+    // 셰이더를 다시 묶는 건 그림자를 켜고 끌 때만 — 그 자체가 한 번의 멈칫이다
+    renderer.shadowMap.enabled = shadows;
+    building.brickSys.materials.forEach((m) => (m.needsUpdate = true));
+    if (building.brickSys.depthMat) building.brickSys.depthMat.needsUpdate = true;
+    if (floor.shadowMat) floor.shadowMat.needsUpdate = true;
+  }
   renderer.shadowMap.needsUpdate = true;   // 해상도를 바꿨으면 정지 중이어도 한 번은 다시 그린다
   resize();
 }
@@ -773,7 +870,7 @@ function applyTier() {
 //
 // 페이지를 실제로 스크롤하지 않고 타임라인만 잠깐 앞당긴다.
 // scrollY 를 건드리면 관성·스냅과 엉키고 사용자가 되돌리기도 어렵다.
-// 손가락이 닿아 있는 동안은 러프를 짧게(시정수 190ms → 90ms) 잡는다.
+// 손가락이 닿아 있는 동안은 러프(springT)를 빠르게(지연 200ms → 91ms) 잡는다.
 // iOS 관성 위에 우리 러프가 또 얹히면 '손을 안 따라온다'로 읽힌다 —
 // 조작 중엔 바짝 붙고, 손을 떼면 원래의 부드러움으로 돌아간다.
 let touching = false;
@@ -802,6 +899,11 @@ const loader = document.getElementById('loader');
 const loaderBar = document.getElementById('loaderBar');
 if (loaderBar) loaderBar.style.width = '45%';
 let started = false, frames = 0, fps = 60, lastFpsT = 0;
+// 탭이 가려졌다 돌아오면 그 틈은 측정이 아니다 — rAF 가 멈춰 있었을 뿐이다.
+// 돌아온 첫 프레임에서 측정 창을 새로 연다. (간격 길이로 거르면 한 프레임이 2.5초씩
+// 걸리는 진짜 과부하 기기까지 걸러져 품질이 영영 안 내려간다)
+let fpsReset = false;
+addEventListener('visibilitychange', () => { if (!document.hidden) fpsReset = true; });
 const clock = new THREE.Clock();
 
 function frame() {
@@ -811,18 +913,24 @@ function frame() {
   updateSnap(dt);
   rawT = scrollToT();
   targetT = clamp(rawT + nudgeAmount(t), 0, 7.9999);
-  const k = SNAP || REDUCED ? 1 : 1 - Math.exp(-dt * (touching ? 11 : 5.2));
-  T += (targetT - T) * k;
+  if (SNAP || REDUCED) { T = targetT; vT = 0; } else springT(dt);
   director(t, dt);
   uiUpdate();
   post.composer.render();
+  if (fpsReset) { fpsReset = false; frames = 0; lastFpsT = t; }
   frames++;
   if (t - lastFpsT > 1) {
     fps = frames / (t - lastFpsT); frames = 0; lastFpsT = t;
-    // 4초 이후부터 관찰 — 초기 컴파일 구간은 제외한다
+    // 4초 이후부터 관찰 — 초기 컴파일 구간은 제외한다.
+    // 60Hz 에서 48fps 아래는 이미 '끊긴다'로 보인다. 예전 기준(34)은 그 구간을 그냥 두었다.
     if (!SNAP && t > 4) {
-      if (fps < 34) slowSec++; else slowSec = Math.max(0, slowSec - 1);
-      if (slowSec >= 3 && tier > 0) { tier--; applyTier(); slowSec = 0; }
+      if (fps < 48) slowSec++; else slowSec = Math.max(0, slowSec - 1);
+      if (slowSec >= 3 && tier > 0) {
+        tier--;
+        // 원래 픽셀비가 낮은 화면(일반 모니터)에서는 2 단계가 아무것도 안 바꾼다 — 건너뛴다
+        if (tier === 2 && BASE_PR <= TIER_PR[2]) tier--;
+        applyTier(); slowSec = 0;
+      }
     }
   }
   if (!started) {
@@ -832,6 +940,8 @@ function frame() {
       token.redraw();
       coins.redraw();
       building.redrawAll();
+      measureCopy();   // 폰트가 바뀌면 글줄 폭도 바뀐다
+      prewarm();
       setTimeout(() => {
         loader.classList.add('hide');
         window.__ready = true;
@@ -839,6 +949,18 @@ function frame() {
       }, 150);
     });
   }
+}
+// 숨겨 둔 물체(토큰·코인·폴 사인·자동차)는 처음 보이는 순간에 셰이더를 묶고 텍스처·버퍼를
+// 올린다 — 스크롤 한복판에서 한 번씩 멈칫하는 원인이다. 로더가 덮고 있을 때 전부 켜고
+// 한 프레임을 그려 미리 치른다. 텍스처를 다시 그린(redraw) 뒤에 불러야 한다.
+function prewarm() {
+  const saved = [];
+  scene.traverse((o) => {
+    saved.push([o, o.visible, o.frustumCulled]);
+    o.visible = true; o.frustumCulled = false;
+  });
+  post.composer.render();
+  saved.forEach(([o, v, f]) => { o.visible = v; o.frustumCulled = f; });
 }
 function resize() {
   camera.aspect = innerWidth / innerHeight;
@@ -856,14 +978,16 @@ window.__info = () => ({ T: +T.toFixed(3), raw: +rawT.toFixed(3), fps: +fps.toFi
 window.__rawNow = () => scrollToT();      // scrollY 로 바로 계산한 워핑 후 T
 window.__snapBusy = () => !!snap;         // 비트 스냅 진행 중인가
 window.__brickCount = () => building.brickSys.count;
-window.__tier = (n) => { tier = clamp(n, 0, 2); applyTier(); };
+window.__tier = (n) => { tier = clamp(n, 0, 3); applyTier(); };
 window.__probe = () => {
-  const r = projectMassFront();
+  const b = projectMassBox(), r = projectMassFront();
   return {
     scale: +state.tokScale.toFixed(3),
     // 건물 정면 실루엣이 화면에서 차지하는 비율 — 실사/브릭 정합과 잘림 확인용
-    bx: [+(r.x0 / innerWidth).toFixed(3), +(r.x1 / innerWidth).toFixed(3)],
-    by: [+(r.y0 / innerHeight).toFixed(3), +(r.y1 / innerHeight).toFixed(3)],
+    bx: [+(r.x0 / innerWidth).toFixed(5), +(r.x1 / innerWidth).toFixed(5)],
+    by: [+(r.y0 / innerHeight).toFixed(5), +(r.y1 / innerHeight).toFixed(5)],
+    // 옆면까지 포함한 좌우 끝 — 카피와 겹치는지는 이걸로 본다
+    box: [+(b.x0 / innerWidth).toFixed(5), +(b.x1 / innerWidth).toFixed(5)],
     // 좌우/상하 분할 상태 — lane 부호와 bx 가 반대로 움직이면 분할이 뒤집힌 것이다
     lane: +laneAt(T).toFixed(2),
     off: camera.view && camera.view.enabled ? [Math.round(camera.view.offsetX), Math.round(camera.view.offsetY)] : null,
