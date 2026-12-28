@@ -75,6 +75,16 @@ for (const [rel, mime] of [['assets/hero.jpg', 'image/jpeg'], ['assets/hero.png'
 
 // ── HTML 조립 ──────────────────────────────────────────────────
 let html = read('index.html');
+// 프리로드 힌트는 서버로 띄울 때만 쓴다. 번들에는 전부 내장돼 있으니 걷어낸다.
+// 그 전에 modulepreload 목록이 실제 임포트 그래프와 같은지 본다 — 모듈을 추가·삭제하고
+// index.html 을 안 고치면 조용히 느려지기만 해서 알아채기 어렵다.
+const preloaded = [...html.matchAll(/<link rel="modulepreload" href="\.\/([^"]+)"/g)].map((m) => m[1]);
+const missing = order.filter((m) => !preloaded.includes(m));
+const stale = preloaded.filter((m) => !order.includes(m));
+if (missing.length || stale.length) {
+  console.warn(`⚠ index.html modulepreload 목록이 임포트 그래프와 다릅니다. 빠짐: [${missing}] 남음: [${stale}]`);
+}
+html = html.replace(/\s*<link rel="(?:modulepreload|preload)"[^>]*>/g, () => '');
 html = html
   .replace(/\s*<link rel="stylesheet"[^>]*>/, () => `\n<style>\n${css}\n</style>`)
   .replace(/\s*<script type="importmap">[\s\S]*?<\/script>/, '')

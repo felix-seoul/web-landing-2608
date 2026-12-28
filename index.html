@@ -8,9 +8,42 @@
 <meta property="og:title" content="위블록 WeBlock" />
 <meta property="og:description" content="이미 벌고 있는 건물입니다. 이제 나눠 가질 차례입니다." />
 <meta property="og:type" content="website" />
+<meta property="og:site_name" content="위블록 WeBlock" />
+<meta property="og:locale" content="ko_KR" />
+<!-- 공유 미리보기 이미지는 절대 주소여야 한다 — 도메인을 옮기면 아래 세 줄을 같이 바꿀 것 -->
+<meta property="og:url" content="https://web-lego-landing.vercel.app/" />
+<meta property="og:image" content="https://web-lego-landing.vercel.app/assets/og.jpg" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content="https://web-lego-landing.vercel.app/assets/og.jpg" />
 <meta name="theme-color" content="#070b14" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-6 -6 112 87.2'%3E%3Cg fill='%235B16EE'%3E%3Crect x='1' y='1' width='18' height='38'/%3E%3Crect x='41' y='1' width='18' height='38'/%3E%3Crect x='81' y='1' width='18' height='38'/%3E%3Crect x='21' y='36.2' width='18' height='38'/%3E%3Crect x='61' y='36.2' width='18' height='38'/%3E%3C/g%3E%3C/svg%3E" />
 <link rel="stylesheet" href="./css/style.css" />
+<!-- 첫 화면에 꼭 필요한 것들을 HTML 과 동시에 받기 시작한다 (없으면 CSS·모듈을 읽은 뒤에야 줄줄이 시작된다).
+     모듈 목록은 main2.js 의 임포트 그래프와 같아야 한다 — tools/build-single.mjs 가 어긋나면 알려 준다. -->
+<link rel="preload" href="./assets/fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="./assets/hero.jpg" as="image" />
+<link rel="modulepreload" href="./js/v2/main2.js" />
+<link rel="modulepreload" href="./vendor/three/three.module.min.js" />
+<link rel="modulepreload" href="./vendor/three/three.core.min.js" />
+<link rel="modulepreload" href="./js/v2/stage.js" />
+<link rel="modulepreload" href="./js/util.js" />
+<link rel="modulepreload" href="./js/v2/building3.js" />
+<link rel="modulepreload" href="./js/v2/bricks.js" />
+<link rel="modulepreload" href="./vendor/three/addons/utils/BufferGeometryUtils.js" />
+<link rel="modulepreload" href="./js/fx.js" />
+<link rel="modulepreload" href="./js/tower.js" />
+<link rel="modulepreload" href="./vendor/three/addons/postprocessing/EffectComposer.js" />
+<link rel="modulepreload" href="./vendor/three/addons/shaders/CopyShader.js" />
+<link rel="modulepreload" href="./vendor/three/addons/postprocessing/ShaderPass.js" />
+<link rel="modulepreload" href="./vendor/three/addons/postprocessing/Pass.js" />
+<link rel="modulepreload" href="./vendor/three/addons/postprocessing/MaskPass.js" />
+<link rel="modulepreload" href="./vendor/three/addons/postprocessing/RenderPass.js" />
+<link rel="modulepreload" href="./vendor/three/addons/postprocessing/UnrealBloomPass.js" />
+<link rel="modulepreload" href="./vendor/three/addons/shaders/LuminosityHighPassShader.js" />
+<link rel="modulepreload" href="./vendor/three/addons/postprocessing/OutputPass.js" />
+<link rel="modulepreload" href="./vendor/three/addons/shaders/OutputShader.js" />
 <script type="importmap">
 { "imports": { "three": "./vendor/three/three.module.min.js", "three/addons/": "./vendor/three/addons/" } }
 </script>
@@ -46,7 +79,7 @@
     </svg>
     <span>WeBlock <em>위블록</em></span>
   </a>
-  <a class="brand-cta" href="#ch4">사전 등록</a>
+  <a class="brand-cta" href="#ch7">사전 등록</a>
 </header>
 
 <!-- 서막: 해당 부동산 실사. assets/hero.jpg 를 넣으면 자동으로 사용된다 (없으면 바로 브릭 씬) -->
@@ -102,7 +135,7 @@
         <span class="chapno" aria-hidden="true">01</span>
         <p class="eyebrow">CHAPTER 01 · 구조</p>
         <h2>한 층씩, <br/>자산을 뜯어봅니다</h2>
-        <p class="body">1층 리테일과 드라이브스루, 2·3층 임대공간. 옥상까지 블록 단위로 뜯어봅니다. <br/>돌·나무·유리 — 이 건물을 이루는 모든 것이 하나의 조각입니다.</p>
+        <p class="body">1층 리테일과 드라이브스루, 2·3층 임대공간, 그리고 옥상까지. <br/>돌·나무·유리 — 이 건물을 이루는 모든 것이 하나의 조각입니다.</p>
         <div class="stats">
           <div class="stat"><b><span data-c="bricks">0</span></b><span>구성 블록</span></div>
           <div class="stat"><b>3<small>F</small></b><span>지상층</span></div>
@@ -219,7 +252,7 @@
         </ul>
       </div>
       <div class="earn-panel" id="earnPanel" aria-hidden="true">
-        <div class="earn-row"><span>월 배당 · 24조각 기준</span><b><span data-c="epay">0</span>원</b></div>
+        <div class="earn-row"><span>월평균 이자(예상) · 24조각 기준</span><b><span data-c="epay">0</span>원</b></div>
         <div class="earn-bars" id="earnBars" aria-hidden="true"></div>
         <div class="earn-foot">
           <span>10년 누적</span><b><span data-c="ecum">0</span>원</b>
