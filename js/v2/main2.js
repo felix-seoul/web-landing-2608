@@ -15,7 +15,7 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPrefer
 const BASE_PR = SNAP ? 1 : Math.min(devicePixelRatio, MOBILE ? 1.5 : 2);
 renderer.setPixelRatio(BASE_PR);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;   // r0.185 에서 Soft 는 폐기됐고 어차피 이걸로 대체된다
 // 그림자 맵은 건물이 움직일 때만 다시 그린다. 브릭 변형이 전부 셰이더 유니폼이라
 // uProg 가 멈추고 uShatter 가 0 이면(체류 시간의 대부분) 그림자는 한 픽셀도 안 변한다 —
 // 그런데 autoUpdate 는 매 프레임 브릭 2,000개를 깊이 패스로 또 그린다.
@@ -199,6 +199,10 @@ const DD = 0.85;
 const DEN = 1 - DD * DW;       // 디텐트 바깥 기울기는 1/DEN ≈ 1.20 배로 빨라진다
 // BEAT 는 T 공간의 값이므로, 범프 중심은 원래 스크롤 공간으로 되돌려 잡는다
 const beatU = (i) => clamp(BEAT[i] * DEN + (DD * DW) / 2, DW, 1 - DW);
+// 숫자 카운트업이 끝나는 시점 — 반드시 비트보다 앞이어야 한다. 스크롤은 비트에서 멈춰 서고
+// 사람은 거기서 읽는다. 카운트가 비트를 지나서 끝나면 '24조각 = 1,595,323원' 처럼
+// 덜 올라간 숫자가 제안서 수치인 것처럼 읽힌다.
+const settleAt = (i) => i + BEAT[i] - 0.06;
 
 // 기울기 1 − DD·bump(범프는 양 끝에서 기울기 0 인 코사인 언덕)를 적분해 정규화한 것.
 // 단조 증가라 u 0→1 이 v 0→1 로 빠짐없이 대응한다.
@@ -351,10 +355,12 @@ const railEl = document.getElementById('rail');
 const railLinks = [...document.querySelectorAll('.rail a')];
 // 섹션 위치와 타임라인 위치가 더는 같지 않으므로(measure 참고) 앵커 대신 직접 이동한다.
 // 도착점은 그 챕터의 비트 — 눌러서 온 사람도 딱 읽기 좋은 자리에 선다.
-railLinks.forEach((lnk, i) => lnk.addEventListener('click', (e) => {
-  e.preventDefault();
-  scrollTo({ top: secTop[i] + secLen[i] * beatU(i), behavior: 'smooth' });
-}));
+const goChapter = (i) => scrollTo({ top: i ? secTop[i] + secLen[i] * beatU(i) : 0, behavior: REDUCED ? 'auto' : 'smooth' });
+const navTo = (el, i) => el && el.addEventListener('click', (e) => { e.preventDefault(); goChapter(i); });
+railLinks.forEach(navTo);
+// 헤더의 '사전 등록'은 등록 버튼이 있는 마지막 챕터로, 로고는 맨 위로
+navTo(document.querySelector('.brand-cta'), 7);
+navTo(document.querySelector('.logo'), 0);
 const scrollHint = document.getElementById('scrollHint');
 const counters = {};
 document.querySelectorAll('[data-c]').forEach((el) => (counters[el.dataset.c] = el));
@@ -371,8 +377,13 @@ let hasPhoto = false, photoW = 0, photoH = 0, softCss = -1;
 // 좌: 본체 좌측면 / 우: 우측 캔틸레버 끝 / 상: 지붕 앞날 / 하: 건물이 땅에 닿는 선.
 // (좌측 별동과 주차장은 뺀다 — 3D 매싱의 실루엣과 같은 범위여야 한다)
 const PHOTO_MASS = { x0: 186, y0: 551, x1: 1037, y1: 1146, W: 1206, H: 1812 };
+// 로더는 이 사진까지 기다렸다가 걷힌다. 첫 화면이 곧 이 사진이라, 먼저 걷으면
+// 느린 회선에서 레고 건물이 잠깐 보였다가 사진이 뒤늦게 덮는다.
+let photoSettled = () => {};
+const photoReady = heroPhoto ? new Promise((r) => { photoSettled = r; }) : Promise.resolve();
 if (heroPhoto) {
   const probe = new Image();
+  probe.onerror = () => photoSettled();
   probe.onload = () => {
     hasPhoto = true;
     photoW = probe.naturalWidth || PHOTO_MASS.W;
@@ -382,6 +393,7 @@ if (heroPhoto) {
     heroPhotoImg.style.height = `${photoH}px`;
     heroPhotoImg.style.backgroundImage = `url("${PHOTO_SRC}")`;
     heroPhoto.classList.add('on');
+    photoSettled();
   };
   probe.src = PHOTO_SRC;
 }
@@ -535,8 +547,9 @@ function uiUpdate() {
   railLinks.forEach((lnk, i) => lnk.classList.toggle('on', i === li));
   if (railEl) railEl.style.setProperty('--p', (T / 8).toFixed(4));
   set('prog', Math.round(state.prog * 100));
-  set('bricks', fmtKR(Math.round(building.brickSys.count * state.prog)));
-  set('frag', fmtKR(100000 * easeOutExpo(sp(T, 3.28, 3.92))));
+  // 화면에 나와 있는 블록 수 — 셰이더가 블록을 띄우는 조건(uProg·1.18 > aOrder)과 같은 식
+  set('bricks', fmtKR(Math.round(building.brickSys.count * sat(state.prog * 1.18))));
+  set('frag', fmtKR(100000 * easeOutExpo(sp(T, 3.28, settleAt(3)))));
 
   // 04 투자 — 1조각 66,900원 (66.9억 ÷ 100,000조각), 예시 보유 24조각
   const iv = state.invest;
@@ -632,9 +645,9 @@ function director(t, dt) {
   // 조각화 → 투자에서 다시 한 채로 모인다 (조각을 사 모으는 행위 = 재조립)
   state.shatter = sp(T, 3.05, 3.9) * (1 - easeInOutSine(sp(T, 4.02, 4.62)));
   // 04 투자 / 05 성장 / 06 수익
-  state.invest = easeOutCubic(sp(T, 4.15, 4.85));
-  state.growth = easeInOutSine(sp(T, 5.05, 5.85));
-  state.yield = easeOutCubic(sp(T, 6.05, 6.8));
+  state.invest = easeOutCubic(sp(T, 4.15, settleAt(4)));
+  state.growth = easeInOutSine(sp(T, 5.05, settleAt(5)));
+  state.yield = easeOutCubic(sp(T, 6.05, settleAt(6)));
   state.ringRot += dt * (0.1 + smoothstep(0.2, 0.8, state.shatter) * 0.24);
 
   // 무드
@@ -904,7 +917,16 @@ let started = false, frames = 0, fps = 60, lastFpsT = 0;
 // 걸리는 진짜 과부하 기기까지 걸러져 품질이 영영 안 내려간다)
 let fpsReset = false;
 addEventListener('visibilitychange', () => { if (!document.hidden) fpsReset = true; });
-const clock = new THREE.Clock();
+// THREE.Clock 은 폐기 예정이라 같은 동작을 직접 둔다 (첫 호출에서 시작, 호출 사이 간격을 초로)
+const clock = {
+  last: -1, elapsedTime: 0,
+  getDelta() {
+    const now = performance.now();
+    const d = this.last < 0 ? 0 : (now - this.last) / 1000;
+    this.last = now; this.elapsedTime += d;
+    return d;
+  },
+};
 
 function frame() {
   requestAnimationFrame(frame);
@@ -936,12 +958,17 @@ function frame() {
   if (!started) {
     started = true;
     if (loaderBar) loaderBar.style.width = '100%';
+    // 사진은 최대 2.5초만 기다린다 — 그보다 느리면 레고 씬으로 먼저 연다.
+    // 폰트만 오면 할 수 있는 준비(텍스처 다시 그리기·prewarm)는 사진을 기다리지 않고 먼저 한다.
+    const photoWait = Promise.race([photoReady, new Promise((r) => setTimeout(r, 2500))]);
     document.fonts.ready.then(() => {
       token.redraw();
       coins.redraw();
       building.redrawAll();
       measureCopy();   // 폰트가 바뀌면 글줄 폭도 바뀐다
       prewarm();
+      return photoWait;
+    }).then(() => {
       setTimeout(() => {
         loader.classList.add('hide');
         window.__ready = true;
